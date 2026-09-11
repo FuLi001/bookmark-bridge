@@ -17,3 +17,5 @@ jobs:
         run: node ChromeExtension/checks.js
       - name: Validate Chrome extension manifest
         run: node -e "JSON.parse(require('fs').readFileSync('ChromeExtension/manifest.json', 'utf8'))"
+      - name: Validate application icons
+        run: test -s AppResources/AppIcon.icns && test -s ChromeExtension/icons/icon128.png

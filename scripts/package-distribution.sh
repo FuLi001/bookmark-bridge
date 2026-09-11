@@ -34,6 +34,7 @@ lipo -create \
     -output "$DIST_DIR/Bookmark Bridge.app/Contents/MacOS/BookmarkBridge"
 
 cp "$ROOT/AppResources/Info.plist" "$DIST_DIR/Bookmark Bridge.app/Contents/Info.plist"
+cp "$ROOT/AppResources/AppIcon.icns" "$DIST_DIR/Bookmark Bridge.app/Contents/Resources/AppIcon.icns"
 cp -R "$ROOT/ChromeExtension/." "$DIST_DIR/Bookmark Bridge.app/Contents/Resources/ChromeExtension/"
 rsync -a --delete "$ROOT/ChromeExtension/" "$DIST_DIR/Bookmark Bridge Chrome Extension/"
 cp "$ROOT/Distribution/使用说明.txt" "$DIST_DIR/使用说明.txt"
