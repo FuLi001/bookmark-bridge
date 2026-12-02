@@ -76,18 +76,27 @@ public final class SafariBookmarkStore {
     }
 
     @discardableResult
-    public func replaceFavorites(with tree: BookmarkNode) throws -> URL {
+    public func replaceFavorites(with tree: BookmarkNode) throws -> URL? {
         try replaceFolder(id: Self.defaultFolderID, with: tree)
     }
 
     @discardableResult
-    public func replaceFolder(id: String, with tree: BookmarkNode) throws -> URL {
+    public func replaceFolder(id: String, with tree: BookmarkNode, keyNode: Bool = false) throws -> URL? {
         let originalData = try Data(contentsOf: bookmarksURL)
         let plist = try PropertyListSerialization.propertyList(from: originalData, options: [], format: nil)
         guard var root = plist as? [String: Any],
               var rootChildren = root["Children"] as? [[String: Any]] else {
             throw SafariStoreError.invalidPropertyList
         }
+
+        guard let selected = Self.locateFolders(in: rootChildren).first(where: { $0.choice.id == id }) else {
+            throw SafariStoreError.folderNotFound(id)
+        }
+        guard let children = selected.dictionary["Children"] as? [[String: Any]] else {
+            throw SafariStoreError.folderChildrenMissing(selected.choice.displayPath)
+        }
+        let current = BookmarkNode.folder("root", children: children.compactMap(Self.decodeNode))
+        guard current.children != tree.children else { return nil }
 
         var replaced = false
         for index in rootChildren.indices {
@@ -110,11 +119,8 @@ public final class SafariBookmarkStore {
         guard replaced else { throw SafariStoreError.folderNotFound(id) }
         root["Children"] = rootChildren
 
-        try FileManager.default.createDirectory(at: backupDirectory, withIntermediateDirectories: true)
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
-        let backup = backupDirectory.appendingPathComponent("Safari-Bookmarks-\(formatter.string(from: Date())).plist")
-        try originalData.write(to: backup, options: .atomic)
+        let backup = try BackupStore(directory: backupDirectory).save(
+            originalData, source: "Safari-Bookmarks", extension: "plist", keyNode: keyNode)
 
         let newData = try PropertyListSerialization.data(fromPropertyList: root, format: .binary, options: 0)
         try newData.write(to: bookmarksURL, options: .atomic)

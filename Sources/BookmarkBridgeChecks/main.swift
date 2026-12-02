@@ -58,6 +58,26 @@ let data = try PropertyListSerialization.data(fromPropertyList: original, format
 try data.write(to: safariDirectory.appendingPathComponent("Bookmarks.plist"))
 
 let store = SafariBookmarkStore(homeDirectory: temporary, applicationSupport: support)
+let backupDefaults = UserDefaults(suiteName: UUID().uuidString)!
+let checkpoints = BackupStore(directory: temporary.appendingPathComponent("CheckpointTests"), defaults: backupDefaults)
+let clock = Date()
+let a = try checkpoints.save(Data("a".utf8), source: "Chrome-SyncFolder", extension: "json", now: clock)
+let duplicate = try checkpoints.save(Data("a".utf8), source: "Chrome-SyncFolder", extension: "json", keyNode: true, now: clock)
+try check(a == duplicate, "重复内容产生了多份备份")
+let throttled = try checkpoints.save(Data("b".utf8), source: "Chrome-SyncFolder", extension: "json", now: clock.addingTimeInterval(60))
+try check(throttled.resolvingSymlinksInPath() == a.resolvingSymlinksInPath(), "连续变更未合并为检查点")
+let critical = try checkpoints.save(Data("c".utf8), source: "Chrome-SyncFolder", extension: "json", keyNode: true, now: clock)
+try check(critical != a, "关键节点被节流丢弃")
+try check(checkpoints.retentionDays == 30, "默认保存时间错误")
+checkpoints.retentionDays = 0
+try checkpoints.prune(now: clock.addingTimeInterval(3650 * 86400))
+try check(FileManager.default.fileExists(atPath: a.path), "无限期备份被自动清理")
+try check(BackupStore(directory: checkpoints.directory, defaults: backupDefaults).retentionDays == 0,
+          "无限期设置未持久化")
+checkpoints.retentionDays = 1
+try check(checkpoints.retentionDays == 7, "保存时间不能小于一周")
+try checkpoints.prune(now: clock.addingTimeInterval(8 * 86400))
+try check(!FileManager.default.fileExists(atPath: a.path), "过期备份未清理")
 try check(store.readFavorites().title == "root", "Safari 根目录没有转换为内部虚拟根")
 try check(store.readFavorites().children.first?.title == "旧页面", "读取 Safari 书签失败")
 
@@ -66,8 +86,16 @@ let replacement = BookmarkNode.folder("root", children: [
         .bookmark("OpenAI", url: "https://openai.com")
     ])
 ])
-let backup = try store.replaceFavorites(with: replacement)
+let backup = try store.replaceFavorites(with: replacement)!
 try check(FileManager.default.fileExists(atPath: backup.path), "写入前未创建备份")
+let savedFiles = try FileManager.default.contentsOfDirectory(atPath: store.backupDirectory.path)
+let originalFingerprint = try store.fingerprint()
+for _ in 0..<20 {
+    try check(store.replaceFavorites(with: replacement) == nil, "相同书签触发了备份")
+}
+try check(store.fingerprint() == originalFingerprint, "相同书签仍然写入了 Safari 文件")
+try check(FileManager.default.contentsOfDirectory(atPath: store.backupDirectory.path) == savedFiles,
+          "重复调用增加了备份文件")
 
 let result = try store.readFavorites()
 try check(result.children.first?.title == "工作学习", "文件夹替换失败")

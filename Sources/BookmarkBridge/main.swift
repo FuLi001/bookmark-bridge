@@ -106,9 +106,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         chromeSource.isEnabled = snapshot.safariTree != nil && snapshot.chromeTree != nil
         menu.addItem(chromeSource)
 
+        let manualBackup = NSMenuItem(title: "立即备份一次", action: #selector(backupNow), keyEquivalent: "")
+        manualBackup.target = self
+        menu.addItem(manualBackup)
+
         let backups = NSMenuItem(title: "打开备份目录", action: #selector(openBackups), keyEquivalent: "")
         backups.target = self
         menu.addItem(backups)
+
+        let retention = NSMenuItem(title: "备份保存时间", action: nil, keyEquivalent: "")
+        let retentionMenu = NSMenu()
+        for days in [7, 14, 30, 90, 0] {
+            let item = NSMenuItem(title: days == 0 ? "无限期" : "\(days) 天", action: #selector(changeRetention(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = days
+            item.state = coordinator.backupRetentionDays == days ? .on : .off
+            retentionMenu.addItem(item)
+        }
+        retention.submenu = retentionMenu
+        menu.addItem(retention)
 
         let privacy = NSMenuItem(title: "打开完全磁盘访问权限设置", action: #selector(openPrivacySettings), keyEquivalent: "")
         privacy.target = self
@@ -171,6 +187,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let url = coordinator.backupDirectory()
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         NSWorkspace.shared.open(url)
+    }
+
+    @objc private func changeRetention(_ sender: NSMenuItem) {
+        coordinator.setBackupRetentionDays(sender.tag)
+    }
+
+    @objc private func backupNow() {
+        coordinator.backupNow { message in
+            let alert = NSAlert()
+            alert.messageText = "手动备份结果"
+            alert.informativeText = message
+            alert.addButton(withTitle: "好")
+            alert.runModal()
+        }
     }
 
     @objc private func openPrivacySettings() {

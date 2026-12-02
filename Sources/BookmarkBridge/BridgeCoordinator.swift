@@ -49,6 +49,77 @@ final class BridgeCoordinator {
     private var lastSafariFingerprint: SafariFileFingerprint?
     private var lastForcedSafariRead = Date.distantPast
     private var applyingSafariChange = false
+    private var lastBackupCleanup = Date.distantPast
+    private var manualBackup: (id: UUID, completion: (String) -> Void)?
+
+    func backupNow(completion: @escaping (String) -> Void) {
+        queue.async {
+            guard self.manualBackup == nil else {
+                DispatchQueue.main.async { completion("备份正在进行，请稍候。") }
+                return
+            }
+            let id = UUID()
+            self.manualBackup = (id, completion)
+            // Existing extensions refresh their snapshot when configuration changes.
+            self.state.folders.revision += 1
+            self.persistState()
+            self.wakeChromeCommandWaiters()
+            self.queue.asyncAfter(deadline: .now() + 25) {
+                guard self.manualBackup?.id == id else { return }
+                self.finishManualBackup(chrome: nil)
+            }
+        }
+    }
+
+    private func finishManualBackup(chrome: BookmarkNode?) {
+        guard let request = manualBackup else { return }
+        manualBackup = nil
+        var results: [String] = []
+        do {
+            let data = try Data(contentsOf: safariStore.bookmarksURL)
+            _ = try BackupStore(directory: safariStore.backupDirectory).save(
+                data, source: "Safari-Bookmarks", extension: "plist", keyNode: true)
+            results.append("Safari：备份已保存")
+        } catch {
+            results.append("Safari：备份失败（\(error.localizedDescription)）")
+        }
+        if let chrome {
+            do {
+                try backupChrome(chrome, keyNode: true)
+                results.append("Chrome：备份已保存")
+            } catch {
+                results.append("Chrome：备份失败（\(error.localizedDescription)）")
+            }
+        } else {
+            results.append("Chrome：未收到最新书签，请打开 Chrome 并确认扩展已连接后重试")
+        }
+        results.append("内容相同时复用已有备份，并刷新保留时间。")
+        let message = results.joined(separator: "\n")
+        DispatchQueue.main.async { request.completion(message) }
+    }
+    var backupRetentionDays: Int {
+        BackupStore(directory: safariStore.backupDirectory).retentionDays
+    }
+
+    func setBackupRetentionDays(_ days: Int) {
+        queue.async {
+            let backups = BackupStore(directory: self.safariStore.backupDirectory)
+            backups.retentionDays = days
+            self.lastBackupCleanup = .distantPast
+            self.checkBackupCleanup()
+            DispatchQueue.main.async { self.onStatusChanged?() }
+        }
+    }
+
+    private func checkBackupCleanup() {
+        guard Date().timeIntervalSince(lastBackupCleanup) >= 86400 else { return }
+        do {
+            try BackupStore(directory: safariStore.backupDirectory).prune()
+            lastBackupCleanup = Date()
+        } catch {
+            fputs("Backup cleanup failed: \(error.localizedDescription)\n", stderr)
+        }
+    }
 
     private init() {
         state = stateStore.load()
@@ -72,7 +143,10 @@ final class BridgeCoordinator {
 
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
             timer.schedule(deadline: .now(), repeating: 3)
-            timer.setEventHandler { [weak self] in self?.pollSafari() }
+            timer.setEventHandler { [weak self] in
+                self?.checkBackupCleanup()
+                self?.pollSafari()
+            }
             timer.resume()
             self.timer = timer
         }
@@ -158,12 +232,12 @@ final class BridgeCoordinator {
             }
             switch source {
             case .safari:
-                self.queueChromeUpdate(safari)
+                self.queueChromeUpdate(safari, keyNode: true)
                 self.state.baseline = safari
                 self.setStatus(.syncing, "正在以 Safari 同步目录初始化 Chrome")
             case .chrome:
                 do {
-                    try self.writeSafari(chrome)
+                    try self.writeSafari(chrome, keyNode: true)
                     self.state.baseline = chrome
                     self.safariTree = chrome
                     self.setStatus(.ready, "已以 Chrome 同步目录完成初始化")
@@ -174,11 +248,11 @@ final class BridgeCoordinator {
                 let merged = BookmarkTreeMerger.merge(safari, chrome)
                 do {
                     if safari != merged {
-                        try self.writeSafari(merged)
+                        try self.writeSafari(merged, keyNode: true)
                         self.safariTree = merged
                     }
                     if chrome != merged {
-                        self.queueChromeUpdate(merged)
+                        self.queueChromeUpdate(merged, keyNode: true)
                         self.setStatus(.syncing, "正在将安全合并结果写入两边")
                     } else {
                         self.setStatus(.ready, "已完成安全合并初始化")
@@ -290,17 +364,19 @@ final class BridgeCoordinator {
         }
     }
 
-    private func writeSafari(_ tree: BookmarkNode) throws {
+    private func writeSafari(_ tree: BookmarkNode, keyNode: Bool = false) throws {
         applyingSafariChange = true
-        _ = try safariStore.replaceFolder(id: state.folders.safariFolderID, with: tree)
+        _ = try safariStore.replaceFolder(id: state.folders.safariFolderID, with: tree, keyNode: keyNode)
         lastSafariFingerprint = try safariStore.fingerprint()
         lastForcedSafariRead = Date()
     }
 
-    private func queueChromeUpdate(_ tree: BookmarkNode) {
+    private func queueChromeUpdate(_ tree: BookmarkNode, keyNode: Bool = false) {
+        guard chromeTree != tree else { return }
+        guard pendingCommand?.tree != tree else { return }
         if let chromeTree {
             do {
-                try backupChrome(chromeTree)
+                try backupChrome(chromeTree, keyNode: keyNode)
             } catch {
                 setStatus(.error, "无法备份 Chrome 书签：\(error.localizedDescription)")
                 return
@@ -316,15 +392,12 @@ final class BridgeCoordinator {
         completeChromeCommandWaiters()
     }
 
-    private func backupChrome(_ tree: BookmarkNode) throws {
+    private func backupChrome(_ tree: BookmarkNode, keyNode: Bool) throws {
         let directory = safariStore.backupDirectory
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
-        let url = directory.appendingPathComponent("Chrome-SyncFolder-\(formatter.string(from: Date())).json")
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(tree).write(to: url, options: .atomic)
+        _ = try BackupStore(directory: directory).save(encoder.encode(tree),
+            source: "Chrome-SyncFolder", extension: "json", keyNode: keyNode)
     }
 
     private func handleRequest(
@@ -346,6 +419,7 @@ final class BridgeCoordinator {
                     let snapshotFolderID = snapshot.folderID
                         ?? SyncFolderConfiguration.defaultChromeFolderID
                     if snapshotFolderID == self.state.folders.chromeFolderID {
+                        if self.manualBackup != nil { self.finishManualBackup(chrome: snapshot.tree) }
                         self.chromeTree = snapshot.tree
                         if let folderPath = snapshot.folderPath {
                             let pathChanged = self.state.folders.chromeFolderPath != folderPath
