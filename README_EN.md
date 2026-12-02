@@ -41,7 +41,7 @@ The table shows the default sync scope. Starting with `1.0.1`, other Safari and 
 ## Installation
 
 1. Download and extract the latest archive from [Releases](https://github.com/FuLi001/bookmark-bridge/releases/latest).
-2. Move the entire `Bookmark Bridge 1.0.2` folder into Applications.
+2. Move the entire `Bookmark Bridge 1.1.0` folder into Applications.
 3. Control-click `Bookmark Bridge.app` and choose **Open**. The app is self-signed, so its first launch may require choosing **Open Anyway** in **System Settings > Privacy & Security**.
 4. Use the bookmark icon in the menu bar to open Full Disk Access settings, grant access to Bookmark Bridge, and restart the app.
 5. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select the `Bookmark Bridge Chrome Extension` folder.
@@ -74,13 +74,13 @@ Safari does not expose a public bookmark-writing extension API, so the desktop a
 
 Manual initialization, merging, and conflict resolution preserve a recovery point before writing. Routine synchronization creates at most one checkpoint per browser per hour. Identical bookmark content is stored once; Safari UUID and sync metadata changes do not create duplicates. Backups contain the full Safari plist or the Chrome sync folder as JSON.
 
-The backup retention menu offers 7, 14, 30, or 90 days (default: 30; minimum: 7). Expired backups, including legacy backups, are removed on startup, daily, and after changing retention. Revisited content refreshes its backup retention date. Storage depends on bookmark size and activity and may exceed 500MB; shorter retention reduces usage. Intermediate states from every routine sync are not individually retained.
+Starting with 1.1.0, backups are retained forever by default, with no automatic deletion. You can optionally select 7, 14, 30, or 90 days in the retention menu. With a finite period selected, expired backups (including legacy backups) are removed on startup, daily, and after retention changes. Existing explicitly saved preferences are preserved; choose “Forever” in the menu to switch. Revisited content refreshes its backup retention date. Storage depends on bookmark size and activity and may exceed 500MB. Intermediate states from every routine sync are not individually retained.
 
 ### 1.0.2 Backup Fix
 
 Fixes excessive backup creation and abnormal disk usage caused by repeated synchronization commands and writes without actual bookmark changes. Existing users are encouraged to upgrade. Legacy backups are not immediately deduplicated or removed in bulk: they expire according to the selected retention period. “Forever” disables automatic deletion.
 
-The retention menu also offers “Forever”, which disables expiration cleanup. “Back Up Now” saves the full Safari bookmark file and requests a fresh snapshot of the selected Chrome folder. If Chrome is disconnected, it waits up to 25 seconds and reports each browser's result separately. Manual backups bypass hourly checkpoint throttling, reuse identical existing files, and refresh their retention date. The default remains 30 days.
+“Back Up Now” saves the full Safari bookmark file and requests a fresh snapshot of the selected Chrome folder. If Chrome is disconnected, it waits up to 25 seconds and reports each browser's result separately. Manual backups bypass hourly checkpoint throttling, reuse identical existing files, and refresh their retention date.
 
 Default backup directory:
 

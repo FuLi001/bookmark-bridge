@@ -5,7 +5,7 @@ public final class BackupStore {
     public let directory: URL
     public var retentionDays: Int {
         get {
-            let days = defaults.object(forKey: "backupRetentionDays") as? Int ?? 30
+            let days = defaults.object(forKey: "backupRetentionDays") as? Int ?? 0
             return days == 0 ? 0 : max(7, days)
         }
         set { defaults.set(newValue == 0 ? 0 : max(7, newValue), forKey: "backupRetentionDays") }

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="${0:A:h:h}"
-VERSION="1.0.2"
+VERSION="1.1.0"
 NAME="Bookmark Bridge $VERSION"
 DIST_DIR="$ROOT/outputs/$NAME"
 ZIP_PATH="$ROOT/outputs/$NAME.zip"

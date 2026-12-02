@@ -68,7 +68,7 @@ let throttled = try checkpoints.save(Data("b".utf8), source: "Chrome-SyncFolder"
 try check(throttled.resolvingSymlinksInPath() == a.resolvingSymlinksInPath(), "连续变更未合并为检查点")
 let critical = try checkpoints.save(Data("c".utf8), source: "Chrome-SyncFolder", extension: "json", keyNode: true, now: clock)
 try check(critical != a, "关键节点被节流丢弃")
-try check(checkpoints.retentionDays == 30, "默认保存时间错误")
+try check(checkpoints.retentionDays == 0, "默认应无限期保存备份")
 checkpoints.retentionDays = 0
 try checkpoints.prune(now: clock.addingTimeInterval(3650 * 86400))
 try check(FileManager.default.fileExists(atPath: a.path), "无限期备份被自动清理")
